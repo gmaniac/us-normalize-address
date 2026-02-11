@@ -99,7 +99,7 @@ describe('Normalizer', () => {
 
       const testCases = [
         {
-          test: '1234 W Main Avenue 1W, Chicago, IL, 60647',
+          test: '1234 W Main Avenue #1W, Chicago, IL, 60647',
           expected: '1234 W Main Ave #1W, Chicago, IL 60647',
         },
         {
@@ -125,6 +125,40 @@ describe('Normalizer', () => {
         {
           test: '1234 W Main Street, Chicago, IL, 60647',
           expected: '1234 W Main St, Chicago, IL 60647',
+        },
+        // Addresses without units should not incorrectly capture city as unit
+        {
+          test: '350 5th Avenue, New York, NY 10001',
+          expected: '350 5th Ave, New York, NY 10001',
+        },
+        {
+          test: '1600 Amphitheatre Parkway, Mountain View, CA 94043',
+          expected: '1600 Amphitheatre Pkwy, Mountain View, CA 94043',
+        },
+        {
+          test: '100 Main St, Salt Lake City, UT 84101',
+          expected: '100 Main St, Salt Lake City, UT 84101',
+        },
+        {
+          test: '200 Broadway, New York, NY 10001',
+          expected: '200 Broadway, New York, NY 10001',
+        },
+        // Dotted directionals
+        {
+          test: '789 S.W. Pine Drive, Portland, OR 97201',
+          expected: '789 SW Pine Dr, Portland, OR 97201',
+        },
+        {
+          test: '100 N.E. Broadway, Portland, OR 97232',
+          expected: '100 NE Broadway, Portland, OR 97232',
+        },
+        {
+          test: '456 N.W. 23rd Ave, Portland, OR 97210',
+          expected: '456 NW 23rd Ave, Portland, OR 97210',
+        },
+        {
+          test: '200 S. Main St, Los Angeles, CA 90012',
+          expected: '200 S Main St, Los Angeles, CA 90012',
         },
       ];
 
@@ -314,6 +348,29 @@ describe('Normalizer', () => {
 
       expect(address).not.toBeNull();
       expect(address!.getPrefix()).toBe('NW');
+    });
+  });
+
+  describe('comma-less multi-word cities', () => {
+    it('handles comma-less addresses with multi-word cities', () => {
+      const normalizer = new Normalizer();
+
+      const testCases = [
+        {
+          test: '100 Main St Salt Lake City UT 84101',
+          expected: '100 Main St, Salt Lake City, UT 84101',
+        },
+        {
+          test: '350 5th Ave New York NY 10118',
+          expected: '350 5th Ave, New York, NY 10118',
+        },
+      ];
+
+      for (const { test, expected } of testCases) {
+        const parsed = normalizer.parse(test);
+        expect(parsed).not.toBeNull();
+        expect(parsed!.toString()).toBe(expected);
+      }
     });
   });
 });

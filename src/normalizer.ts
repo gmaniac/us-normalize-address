@@ -139,13 +139,15 @@ export class Normalizer {
       expandedDirectionalValues.push(directionalValue.replace(/(\w)/g, '$1\\.'));
       expandedDirectionalValues.push(directionalValue);
     }
-    this.directRegexp =
-      Object.keys(this.directional).join('|') +
-      '|' +
-      expandedDirectionalValues.join('|');
+    // Sort longest-first so S.W. matches before S.
+    const allDirectionals = [
+      ...Object.keys(this.directional),
+      ...expandedDirectionalValues,
+    ].sort((a, b) => b.length - a.length);
+    this.directRegexp = allDirectionals.join('|');
 
     this.zipRegexp = '(\\d{5})(?:-?(\\d{4})?)';
-    this.unitRegexp = '(?:(su?i?te|p\\W*[om]\\W*b(?:ox)?|dept|apt|apartment|ro*m|fl|unit|box)\\W+|#\\W*|)([\\w-]+)';
+    this.unitRegexp = '(?:(su?i?te|p\\W*[om]\\W*b(?:ox)?|dept|apt|apartment|ro*m|fl|unit|box)\\W+|#\\W*)([\\w-]+)';
 
     this.streetRegexp =
       '(?:' +
@@ -193,7 +195,81 @@ export class Normalizer {
     if (!addressArray) {
       return null;
     }
-    return Address.fromParsedAddress(this.toParsedAddress(addressArray));
+
+    const result = Address.fromParsedAddress(this.toParsedAddress(addressArray));
+    const score = this.scoreParseResult(addressArray);
+
+    // If score is low (embedded street type in street name), try comma insertion
+    if (score < 10) {
+      const retryResult = this.retryWithCommaInsertion(address);
+      if (retryResult) {
+        return retryResult;
+      }
+    }
+
+    return result;
+  }
+
+  /**
+   * Scores a parse result - lower scores indicate potential mis-parsing
+   */
+  private scoreParseResult(parsed: ParsedAddressInternal): number {
+    let score = 100;
+
+    // Penalize if street name contains an embedded street type followed by a non-type word
+    if (parsed.street) {
+      const words = parsed.street.split(/\s+/);
+      for (let i = 0; i < words.length - 1; i++) {
+        const wordLower = words[i].toLowerCase();
+        if (this.streetTypesList[wordLower]) {
+          // Found a street type word - check if next word is NOT a street type
+          const nextWordLower = words[i + 1].toLowerCase();
+          if (!this.streetTypesList[nextWordLower]) {
+            score -= 100; // Heavy penalty for embedded type
+          }
+        }
+      }
+    }
+
+    return score;
+  }
+
+  /**
+   * Retry parsing by inserting comma after street type boundaries
+   */
+  private retryWithCommaInsertion(address: string): Address | null {
+    // Build regex to find street types in the address
+    const streetTypePattern = new RegExp(
+      '\\b(' + this.streetTypeRegexp + ')\\b\\s+',
+      'gi'
+    );
+
+    let bestResult: Address | null = null;
+    let bestScore = -Infinity;
+
+    // Try inserting comma after each street type match
+    let match: RegExpExecArray | null;
+    const tried = new Set<string>();
+
+    streetTypePattern.lastIndex = 0;
+    while ((match = streetTypePattern.exec(address)) !== null) {
+      const insertPos = match.index + match[0].trimEnd().length;
+      const modified = address.slice(0, insertPos) + ',' + address.slice(insertPos);
+
+      if (tried.has(modified)) continue;
+      tried.add(modified);
+
+      const parsedArray = this.parseToArray(modified);
+      if (parsedArray) {
+        const score = this.scoreParseResult(parsedArray);
+        if (score > bestScore) {
+          bestScore = score;
+          bestResult = Address.fromParsedAddress(this.toParsedAddress(parsedArray));
+        }
+      }
+    }
+
+    return bestScore >= 10 ? bestResult : null;
   }
 
   /**
@@ -308,10 +384,12 @@ export class Normalizer {
   }
 
   private normalizeDirectional(dir: string): string | null {
-    if (dir.length < 3) {
-      return dir.toUpperCase();
+    // Strip dots (e.g., "S.W." -> "SW")
+    const stripped = dir.replace(/\./g, '');
+    if (stripped.length < 3) {
+      return stripped.toUpperCase();
     }
-    const dirLower = dir.toLowerCase();
+    const dirLower = stripped.toLowerCase();
     if (this.directional[dirLower]) {
       return this.directional[dirLower];
     }
